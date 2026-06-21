@@ -1,0 +1,132 @@
+[
+  {
+    "id": "IN-PEAK-001",
+    "material_type": "钢卷",
+    "steel_grade": "Q235B",
+    "weight": 125.0,
+    "count": 10,
+    "planned_date": "2026-06-21",
+    "source": "热轧车间",
+    "priority": 2
+  },
+  {
+    "id": "IN-PEAK-002",
+    "material_type": "钢卷",
+    "steel_grade": "Q345B",
+    "weight": 84.0,
+    "count": 6,
+    "planned_date": "2026-06-21",
+    "source": "热轧车间",
+    "priority": 1
+  },
+  {
+    "id": "IN-PEAK-003",
+    "material_type": "板坯",
+    "steel_grade": "Q235B",
+    "weight": 250.0,
+    "count": 10,
+    "planned_date": "2026-06-21",
+    "source": "连铸车间",
+    "priority": 2
+  },
+  {
+    "id": "IN-PEAK-004",
+    "material_type": "钢卷",
+    "steel_grade": "Q235B",
+    "weight": 180.0,
+    "count": 14,
+    "planned_date": "2026-06-22",
+    "source": "热轧车间",
+    "priority": 3
+  },
+  {
+    "id": "IN-PEAK-005",
+    "material_type": "钢卷",
+    "steel_grade": "SPHC",
+    "weight": 75.0,
+    "count": 7,
+    "planned_date": "2026-06-22",
+    "source": "热轧车间",
+    "priority": 1
+  },
+  {
+    "id": "IN-PEAK-006",
+    "material_type": "板坯",
+    "steel_grade": "Q345B",
+    "weight": 312.0,
+    "count": 12,
+    "planned_date": "2026-06-22",
+    "source": "连铸车间",
+    "priority": 3
+  },
+  {
+    "id": "IN-PEAK-007",
+    "material_type": "钢卷",
+    "steel_grade": "Q235B",
+    "weight": 150.0,
+    "count": 12,
+    "planned_date": "2026-06-23",
+    "source": "热轧车间",
+    "priority": 2
+  },
+  {
+    "id": "IN-PEAK-008",
+    "material_type": "板坯",
+    "steel_grade": "Q235B",
+    "weight": 275.0,
+    "count": 11,
+    "planned_date": "2026-06-23",
+    "source": "连铸车间",
+    "priority": 2
+  },
+  {
+    "id": "IN-PEAK-009",
+    "material_type": "余材",
+    "steel_grade": "Q235B",
+    "weight": 25.0,
+    "count": 6,
+    "planned_date": "2026-06-23",
+    "source": "剪切线",
+    "priority": 1
+  },
+  {
+    "id": "IN-PEAK-010",
+    "material_type": "钢卷",
+    "steel_grade": "DC01",
+    "weight": 60.0,
+    "count": 6,
+    "planned_date": "2026-06-24",
+    "source": "冷轧车间",
+    "priority": 1
+  },
+  {
+    "id": "IN-PEAK-011",
+    "material_type": "板坯",
+    "steel_grade": "Q235B",
+    "weight": 200.0,
+    "count": 8,
+    "planned_date": "2026-06-24",
+    "source": "连铸车间",
+    "priority": 2
+  },
+  {
+    "id": "IN-PEAK-012",
+    "material_type": "钢卷",
+    "steel_grade": "Q235B",
+    "weight": 100.0,
+    "count": 8,
+    "planned_date": "2026-06-25",
+    "source": "热轧车间",
+    "priority": 1
+  },
+  {
+    "id": "IN-PEAK-013",
+    "material_type": "余材",
+    "steel_grade": "SPHC",
+    "weight": 18.0,
+    "count": 5,
+    "planned_date": "2026-06-25",
+    "source": "剪切线",
+    "priority": 1
+  }
+]

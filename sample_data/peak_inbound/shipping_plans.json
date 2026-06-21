@@ -1,0 +1,72 @@
+[
+  {
+    "id": "SHIP-001",
+    "order_id": "ORD-2026-0601",
+    "material_ids": ["C001", "C002"],
+    "planned_date": "2026-06-21",
+    "destination": "华东客户A",
+    "priority": 2,
+    "delayed": false,
+    "delay_days": 0
+  },
+  {
+    "id": "SHIP-002",
+    "order_id": "ORD-2026-0602",
+    "material_ids": ["C003", "C014", "C015"],
+    "planned_date": "2026-06-22",
+    "destination": "华南客户B",
+    "priority": 1,
+    "delayed": false,
+    "delay_days": 0
+  },
+  {
+    "id": "SHIP-003",
+    "order_id": "ORD-2026-0603",
+    "material_ids": ["C004", "C005"],
+    "planned_date": "2026-06-23",
+    "destination": "华北客户C",
+    "priority": 2,
+    "delayed": false,
+    "delay_days": 0
+  },
+  {
+    "id": "SHIP-004",
+    "order_id": "ORD-2026-0604",
+    "material_ids": ["C016", "C017"],
+    "planned_date": "2026-06-24",
+    "destination": "西南客户D",
+    "priority": 1,
+    "delayed": false,
+    "delay_days": 0
+  },
+  {
+    "id": "SHIP-005",
+    "order_id": "ORD-2026-0605",
+    "material_ids": ["C009", "C010"],
+    "planned_date": "2026-06-25",
+    "destination": "华东客户E",
+    "priority": 2,
+    "delayed": false,
+    "delay_days": 0
+  },
+  {
+    "id": "SHIP-006",
+    "order_id": "ORD-2026-0606",
+    "material_ids": ["C020", "C021"],
+    "planned_date": "2026-06-26",
+    "destination": "华南客户F",
+    "priority": 1,
+    "delayed": false,
+    "delay_days": 0
+  },
+  {
+    "id": "SHIP-007",
+    "order_id": "ORD-2026-0607",
+    "material_ids": ["C013"],
+    "planned_date": "2026-06-27",
+    "destination": "华北客户G",
+    "priority": 1,
+    "delayed": false,
+    "delay_days": 0
+  }
+]

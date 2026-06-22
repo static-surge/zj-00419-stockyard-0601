@@ -206,3 +206,17 @@ def load_all_data(data_dir: str) -> Dict[str, Any]:
         "inbound_plans": load_inbound_plans(str(data_path / "inbound_plans.json")),
         "shipping_plans": load_shipping_plans(str(data_path / "shipping_plans.json")),
     }
+
+
+def load_from_files(
+    locations_path: str,
+    inventory_path: str,
+    inbound_plans_path: str,
+    shipping_plans_path: str,
+) -> Dict[str, Any]:
+    return {
+        "locations": load_locations(locations_path),
+        "inventory": load_inventory(inventory_path),
+        "inbound_plans": load_inbound_plans(inbound_plans_path),
+        "shipping_plans": load_shipping_plans(shipping_plans_path),
+    }

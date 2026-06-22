@@ -26,7 +26,7 @@ from models import (
     RiskItem, TransferSuggestion, Bottleneck,
     TransferReview, ReviewCategory, ReviewActionType, TransferComparison
 )
-from data_loader import load_all_data
+from data_loader import load_all_data, load_from_files
 from logger import StockyardLogger
 from constraints import ConstraintEngine
 from capacity_predictor import CapacityPredictor
@@ -41,6 +41,12 @@ SCENARIOS = {
     "peak_inbound": "高峰入库场景 - 多批次集中入库导致库容紧张",
     "shipping_delay": "发货延迟场景 - 多单发货延误导致库存积压",
 }
+
+
+def _generate_run_name(run_label: str = None) -> str:
+    if run_label:
+        return run_label
+    return datetime.now().strftime("%Y%m%d_%H%M%S")
 
 
 def print_header(title: str):
@@ -212,28 +218,35 @@ def print_review_checklist(reviews: List[TransferReview]):
     print()
 
 
-def run_scenario(scenario_name: str, data_dir: str, horizon_days: int, output_dir: str,
-                 today: date, verbose: bool = True):
+def run_analysis(
+    run_name: str,
+    locations,
+    inventory,
+    inbound_plans,
+    shipping_plans,
+    horizon_days: int,
+    output_dir: str,
+    today: date,
+    verbose: bool = True,
+):
     os.makedirs(output_dir, exist_ok=True)
-    log_file = os.path.join(output_dir, f"{scenario_name}_run.log")
+    log_file = os.path.join(output_dir, f"{run_name}_run.log")
 
     with StockyardLogger(log_file=log_file, verbose=verbose) as logger:
-        logger.section(f"库区智能调度分析 - 场景: {SCENARIOS.get(scenario_name, scenario_name)}")
+        logger.section(f"库区智能调度分析 — {run_name}")
         logger.info("MAIN", f"分析起始日期: {today}, 预测天数: {horizon_days}")
-        logger.info("MAIN", f"数据目录: {data_dir}")
         logger.info("MAIN", f"输出目录: {output_dir}")
 
-        logger.section("步骤1: 加载输入数据")
-        data = load_all_data(data_dir)
-        locations = data["locations"]
-        inventory = data["inventory"]
-        inbound_plans = data["inbound_plans"]
-        shipping_plans = data["shipping_plans"]
-
+        logger.section("步骤1: 校验输入数据")
         logger.info("MAIN", f"加载库位: {len(locations)} 个")
         logger.info("MAIN", f"加载库存物料: {len(inventory)} 件")
         logger.info("MAIN", f"加载入库计划: {len(inbound_plans)} 条")
         logger.info("MAIN", f"加载发货计划: {len(shipping_plans)} 条")
+
+        if not locations:
+            logger.error("MAIN", "库位数据为空，无法继续分析")
+            print("❌ 错误: 库位数据为空，请检查 --locations 参数")
+            return None
 
         delayed_count = sum(1 for sp in shipping_plans if sp.delayed)
         if delayed_count > 0:
@@ -332,17 +345,30 @@ def run_scenario(scenario_name: str, data_dir: str, horizon_days: int, output_di
         trend_chart = renderer.render_total_curve(before_snapshots)
         team_report = renderer.render_team_meeting_report(comparison)
 
-        chart_file = os.path.join(output_dir, f"{scenario_name}_capacity_chart.txt")
-        report_file = os.path.join(output_dir, f"{scenario_name}_team_meeting_report.txt")
+        chart_file = os.path.join(output_dir, f"{run_name}_capacity_chart.txt")
+        report_file = os.path.join(output_dir, f"{run_name}_team_meeting_report.txt")
+        risks_file = os.path.join(output_dir, f"{run_name}_risk_list.txt")
+        transfers_file = os.path.join(output_dir, f"{run_name}_transfer_suggestions.txt")
+        bottleneck_file = os.path.join(output_dir, f"{run_name}_bottleneck_analysis.txt")
+
         with open(chart_file, "w", encoding="utf-8") as f:
             f.write(detail_chart + "\n\n" + trend_chart)
         with open(report_file, "w", encoding="utf-8") as f:
             f.write(team_report)
+        with open(risks_file, "w", encoding="utf-8") as f:
+            _write_risks_text(f, all_risks)
+        with open(transfers_file, "w", encoding="utf-8") as f:
+            _write_transfers_text(f, suggestions)
+        with open(bottleneck_file, "w", encoding="utf-8") as f:
+            _write_bottlenecks_text(f, after_bottlenecks, unresolved_bottlenecks)
+
+        logger.info("MAIN", f"风险清单已保存: {risks_file}")
+        logger.info("MAIN", f"调拨建议已保存: {transfers_file}")
+        logger.info("MAIN", f"瓶颈分析已保存: {bottleneck_file}")
         logger.info("MAIN", f"库容曲线图已保存: {chart_file}")
         logger.info("MAIN", f"班组会议报告已保存: {report_file}")
 
-        # ============ 打印报告 ============
-        print_header(f"库区智能调度报告 — {SCENARIOS.get(scenario_name, scenario_name)}")
+        print_header(f"库区智能调度报告 — {run_name}")
         print(f"  分析日期: {today}    预测范围: {today} ~ {today + __import__('datetime').timedelta(days=horizon_days)}")
         print(f"  库位总数: {len(locations)}    在库物料: {len(inventory)} 件")
         print(f"  入库计划: {len(inbound_plans)} 条    发货计划: {len(shipping_plans)} 条 (含延迟 {delayed_count} 条)")
@@ -364,9 +390,12 @@ def run_scenario(scenario_name: str, data_dir: str, horizon_days: int, output_di
         print(trend_chart)
 
         print_header("运行日志与输出文件")
-        print(f"  详细日志已保存至: {log_file}")
-        print(f"  库容曲线图已保存至: {chart_file}")
-        print(f"  班组会议报告已保存至: {report_file}")
+        print(f"  风险清单:      {risks_file}")
+        print(f"  调拨建议:      {transfers_file}")
+        print(f"  瓶颈分析:      {bottleneck_file}")
+        print(f"  库容曲线图:    {chart_file}")
+        print(f"  班组会议报告:  {report_file}")
+        print(f"  详细日志:      {log_file}")
         print()
 
         return {
@@ -381,7 +410,76 @@ def run_scenario(scenario_name: str, data_dir: str, horizon_days: int, output_di
             "log_file": log_file,
             "chart_file": chart_file,
             "report_file": report_file,
+            "risks_file": risks_file,
+            "transfers_file": transfers_file,
+            "bottleneck_file": bottleneck_file,
         }
+
+
+def _write_risks_text(f, risks: List[RiskItem]):
+    severity_order = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
+    risks_sorted = sorted(risks, key=lambda r: (severity_order.get(r.severity, 9), str(r.day)))
+    risk_type_name = {
+        "OVERWEIGHT": "超重爆仓",
+        "OVERCOUNT": "数量超限",
+        "WEIGHT_WARNING": "承重预警",
+        "EXPIRED": "已过期",
+        "EXPIRY_CRITICAL": "保质期紧急",
+        "EXPIRY_WARNING": "保质期临近",
+        "INBOUND_BLOCKED": "入库受阻",
+    }
+    f.write(f"风险清单 (共 {len(risks)} 项)\n")
+    f.write("=" * 80 + "\n")
+    if not risks:
+        f.write("未发现风险\n")
+        return
+    for i, r in enumerate(risks_sorted, 1):
+        rtype = risk_type_name.get(r.risk_type, r.risk_type)
+        day_str = r.day.strftime("%Y-%m-%d") if r.day else "---"
+        loc_str = f"库位:{r.location_id}" if r.location_id else ""
+        mat_str = f"物料:{r.material_id}" if r.material_id else ""
+        f.write(f"{i}. [{r.severity}] {day_str} | {rtype} | {loc_str} {mat_str}\n")
+        f.write(f"   {r.description}\n")
+
+
+def _write_transfers_text(f, suggestions: List[TransferSuggestion]):
+    f.write(f"调拨建议 (共 {len(suggestions)} 条)\n")
+    f.write("=" * 80 + "\n")
+    if not suggestions:
+        f.write("无需调拨\n")
+        return
+    for i, s in enumerate(suggestions, 1):
+        to_str = "直接发货" if s.to_location == "SHIP" else f"-> 库位 {s.to_location}"
+        f.write(f"{i}. [{s.priority}] {s.material_id}\n")
+        f.write(f"   从 {s.from_location} {to_str}\n")
+        f.write(f"   原因: {s.reason}\n")
+        if s.expected_benefit:
+            benefit_parts = []
+            if "freed_weight" in s.expected_benefit:
+                benefit_parts.append(f"腾位{s.expected_benefit['freed_weight']:.1f}t")
+            if "freed_count" in s.expected_benefit:
+                benefit_parts.append(f"腾位{s.expected_benefit['freed_count']}件")
+            if "days_advance" in s.expected_benefit:
+                benefit_parts.append(f"提前{s.expected_benefit['days_advance']}天发货")
+            if benefit_parts:
+                f.write(f"   预期收益: {' | '.join(benefit_parts)}\n")
+
+
+def _write_bottlenecks_text(f, bottlenecks: List[Bottleneck], unresolved: List[Bottleneck]):
+    f.write(f"瓶颈分析\n")
+    f.write("=" * 80 + "\n")
+    f.write(f"调拨后瓶颈: {len(bottlenecks)} 个 | 仍未解决: {len(unresolved)} 个\n\n")
+    if not unresolved:
+        f.write("调拨后所有瓶颈均已缓解或消除\n")
+    else:
+        f.write("仍未解决的瓶颈:\n")
+        for i, b in enumerate(unresolved, 1):
+            f.write(f"{i}. 库位 {b.location_id} | 起始日 {b.day.strftime('%Y-%m-%d')}\n")
+            f.write(f"   {b.description}\n")
+            if b.possible_mitigations:
+                f.write(f"   建议措施:\n")
+                for m in b.possible_mitigations:
+                    f.write(f"     - {m}\n")
 
 
 def main():
@@ -389,24 +487,54 @@ def main():
         description="钢铁库区智能调度与库容预警系统",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
-示例:
-  python stockyard.py                          # 运行所有场景
-  python stockyard.py -s peak_inbound          # 仅运行高峰入库场景
-  python stockyard.py -s shipping_delay -d 10  # 运行发货延迟场景, 预测10天
-  python stockyard.py --date 2026-06-21        # 指定分析起始日期
+使用方式一 — 指定各数据文件:
+  python stockyard.py --locations loc.json --inventory inv.json --inbound inb.json --shipping shp.json
+  python stockyard.py -l loc.json -i inv.json -ib inb.json -sh shp.json -d 10 -o ./output
+
+使用方式二 — 使用内置样例场景:
+  python stockyard.py -s peak_inbound
+  python stockyard.py -s shipping_delay -d 10
+  python stockyard.py -s all
+
+数据文件格式: 支持 .json 和 .csv
+  --locations   库位容量配置 (id, name, area, max_weight, max_count, ...)
+  --inventory   当前库存明细 (id, type, steel_grade, weight, location_id, ...)
+  --inbound     预计入库计划 (id, material_type, steel_grade, weight, count, planned_date, ...)
+  --shipping    发货计划     (id, order_id, material_ids, planned_date, destination, ...)
+
+输出文件 (均生成在 --output 目录下):
+  <run_name>_risk_list.txt            风险清单
+  <run_name>_transfer_suggestions.txt 调拨建议
+  <run_name>_bottleneck_analysis.txt  瓶颈分析
+  <run_name>_capacity_chart.txt       库容曲线
+  <run_name>_team_meeting_report.txt  班组会议报告
+  <run_name>_run.log                  运行日志
         """,
     )
-    parser.add_argument("-s", "--scenario", choices=list(SCENARIOS.keys()) + ["all"],
-                        default="all", help="要运行的场景 (默认: all 全部)")
+
+    data_group = parser.add_argument_group("数据输入 (指定文件路径)")
+    data_group.add_argument("-l", "--locations", type=str, default=None,
+                            help="库位容量配置文件路径 (.json/.csv)")
+    data_group.add_argument("-i", "--inventory", type=str, default=None,
+                            help="当前库存文件路径 (.json/.csv)")
+    data_group.add_argument("-ib", "--inbound", type=str, default=None,
+                            help="预计入库计划文件路径 (.json/.csv)")
+    data_group.add_argument("-sh", "--shipping", type=str, default=None,
+                            help="发货计划文件路径 (.json/.csv)")
+
+    scenario_group = parser.add_argument_group("样例场景 (便捷方式, 无需指定文件)")
+    scenario_group.add_argument("-s", "--scenario", choices=list(SCENARIOS.keys()) + ["all"],
+                                default=None, help="运行内置样例场景")
+
     parser.add_argument("-d", "--days", type=int, default=7,
                         help="预测天数 (默认: 7)")
     parser.add_argument("--date", type=str, default=None,
                         help="分析起始日期 YYYY-MM-DD (默认: 今天)")
-    parser.add_argument("--data-dir", type=str, default=None,
-                        help="自定义数据目录 (默认使用 sample_data/<场景>)")
-    parser.add_argument("-o", "--output-dir", type=str,
+    parser.add_argument("-o", "--output", type=str,
                         default=str(ROOT / "output"),
                         help="输出目录 (默认: ./output)")
+    parser.add_argument("--name", type=str, default=None,
+                        help="本次运行名称 (默认: 场景名 或 时间戳)")
     parser.add_argument("-q", "--quiet", action="store_true",
                         help="静默模式, 不打印详细日志")
 
@@ -415,38 +543,98 @@ def main():
     if args.date:
         today = datetime.strptime(args.date, "%Y-%m-%d").date()
     else:
-        today = date(2026, 6, 21)
+        today = date.today()
 
     verbose = not args.quiet
 
-    scenarios_to_run = list(SCENARIOS.keys()) if args.scenario == "all" else [args.scenario]
+    has_explicit_files = any([args.locations, args.inventory, args.inbound, args.shipping])
 
-    results = {}
-    for sn in scenarios_to_run:
-        data_dir = args.data_dir or str(ROOT / "sample_data" / sn)
-        results[sn] = run_scenario(
-            scenario_name=sn,
-            data_dir=data_dir,
+    if has_explicit_files:
+        missing = []
+        if not args.locations:
+            missing.append("--locations")
+        if not args.inventory:
+            missing.append("--inventory")
+        if not args.inbound:
+            missing.append("--inbound")
+        if not args.shipping:
+            missing.append("--shipping")
+        if missing:
+            parser.error(f"指定了部分数据文件但缺少: {', '.join(missing)}。"
+                         f"请同时提供 --locations, --inventory, --inbound, --shipping 四个文件，"
+                         f"或使用 -s 指定样例场景。")
+
+        run_name = args.name or _generate_run_name()
+        data = load_from_files(args.locations, args.inventory, args.inbound, args.shipping)
+
+        result = run_analysis(
+            run_name=run_name,
+            locations=data["locations"],
+            inventory=data["inventory"],
+            inbound_plans=data["inbound_plans"],
+            shipping_plans=data["shipping_plans"],
             horizon_days=args.days,
-            output_dir=args.output_dir,
+            output_dir=args.output,
             today=today,
             verbose=verbose,
         )
 
-    print_header("全部场景运行完成")
-    for sn, res in results.items():
-        print(f"  📦 {SCENARIOS.get(sn, sn)}")
-        review_count = len(res.get("reviews", []))
-        auto_count = sum(1 for r in res.get("reviews", []) if r.auto_executable)
-        confirm_count = sum(1 for r in res.get("reviews", []) if r.needs_confirmation)
-        unresolved = len(res.get("unresolved_bottlenecks", []))
-        print(f"     风险: {len(res['risks'])} 项 | 调拨建议: {len(res['suggestions'])} 条 | "
-              f"可直接执行: {auto_count} 条 | 需确认: {confirm_count} 条")
-        print(f"     调拨后瓶颈: {len(res['bottlenecks'])} 个 | 仍未解决: {unresolved} 个")
-        print(f"     日志: {res['log_file']}")
-        print(f"     库容曲线: {res['chart_file']}")
-        print(f"     班组会议报告: {res['report_file']}")
-    print()
+        if result:
+            _print_run_summary(run_name, result)
+
+    elif args.scenario:
+        scenarios_to_run = list(SCENARIOS.keys()) if args.scenario == "all" else [args.scenario]
+
+        results = {}
+        for sn in scenarios_to_run:
+            run_name = args.name or sn
+            data_dir = str(ROOT / "sample_data" / sn)
+            data = load_all_data(data_dir)
+
+            results[sn] = run_analysis(
+                run_name=run_name,
+                locations=data["locations"],
+                inventory=data["inventory"],
+                inbound_plans=data["inbound_plans"],
+                shipping_plans=data["shipping_plans"],
+                horizon_days=args.days,
+                output_dir=args.output,
+                today=today,
+                verbose=verbose,
+            )
+
+        if results:
+            print_header("全部场景运行完成")
+            for sn, res in results.items():
+                if res is None:
+                    continue
+                _print_run_summary(sn, res)
+            print()
+    else:
+        parser.error(
+            "请指定数据输入方式:\n"
+            "  方式一: --locations, --inventory, --inbound, --shipping 分别指定文件路径\n"
+            "  方式二: -s <scenario> 使用内置样例场景 (peak_inbound / shipping_delay / all)\n"
+            "示例:\n"
+            "  python stockyard.py -l loc.json -i inv.json -ib inb.json -sh shp.json\n"
+            "  python stockyard.py -s peak_inbound -d 10"
+        )
+
+
+def _print_run_summary(run_name: str, res: dict):
+    auto_count = sum(1 for r in res.get("reviews", []) if r.auto_executable)
+    confirm_count = sum(1 for r in res.get("reviews", []) if r.needs_confirmation)
+    unresolved = len(res.get("unresolved_bottlenecks", []))
+    print(f"  📦 {run_name}")
+    print(f"     风险: {len(res['risks'])} 项 | 调拨建议: {len(res['suggestions'])} 条 | "
+          f"可直接执行: {auto_count} 条 | 需确认: {confirm_count} 条")
+    print(f"     调拨后瓶颈: {len(res['bottlenecks'])} 个 | 仍未解决: {unresolved} 个")
+    print(f"     风险清单:      {res.get('risks_file', '-')}")
+    print(f"     调拨建议:      {res.get('transfers_file', '-')}")
+    print(f"     瓶颈分析:      {res.get('bottleneck_file', '-')}")
+    print(f"     库容曲线:      {res['chart_file']}")
+    print(f"     班组会议报告:  {res['report_file']}")
+    print(f"     日志:          {res['log_file']}")
 
 
 if __name__ == "__main__":

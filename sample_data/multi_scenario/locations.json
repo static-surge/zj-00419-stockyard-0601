@@ -1,0 +1,122 @@
+[
+  {
+    "id": "A-01",
+    "name": "A区01位",
+    "area": "A区-钢卷库",
+    "max_weight": 200.0,
+    "max_count": 20,
+    "crane_reachable": true,
+    "allowed_materials": ["钢卷"],
+    "neighbor_ids": ["A-02", "A-03"],
+    "preferred_steel_grades": ["Q235B", "Q345B"],
+    "description": "A区钢卷首选存放位, 1号行车覆盖"
+  },
+  {
+    "id": "A-02",
+    "name": "A区02位",
+    "area": "A区-钢卷库",
+    "max_weight": 180.0,
+    "max_count": 18,
+    "crane_reachable": true,
+    "allowed_materials": ["钢卷"],
+    "neighbor_ids": ["A-01", "A-04"],
+    "preferred_steel_grades": ["Q235B", "Q345B"],
+    "description": "A区钢卷存放位, 1号行车覆盖"
+  },
+  {
+    "id": "A-03",
+    "name": "A区03位",
+    "area": "A区-钢卷库",
+    "max_weight": 200.0,
+    "max_count": 20,
+    "crane_reachable": true,
+    "allowed_materials": ["钢卷"],
+    "neighbor_ids": ["A-01", "A-05"],
+    "preferred_steel_grades": ["SPHC", "DC01"],
+    "description": "A区冷轧钢卷专用位, 2号行车覆盖"
+  },
+  {
+    "id": "A-04",
+    "name": "A区04位",
+    "area": "A区-钢卷库",
+    "max_weight": 150.0,
+    "max_count": 15,
+    "crane_reachable": false,
+    "allowed_materials": ["钢卷"],
+    "neighbor_ids": ["A-02"],
+    "preferred_steel_grades": ["Q235B"],
+    "description": "行车死角位, 仅作长期存放, 需叉车转运"
+  },
+  {
+    "id": "B-01",
+    "name": "B区01位",
+    "area": "B区-板坯库",
+    "max_weight": 500.0,
+    "max_count": 25,
+    "crane_reachable": true,
+    "allowed_materials": ["板坯"],
+    "neighbor_ids": ["B-02", "B-03"],
+    "preferred_steel_grades": ["Q235B", "Q345B"],
+    "description": "B区板坯主库区, 3号行车覆盖"
+  },
+  {
+    "id": "B-02",
+    "name": "B区02位",
+    "area": "B区-板坯库",
+    "max_weight": 450.0,
+    "max_count": 22,
+    "crane_reachable": true,
+    "allowed_materials": ["板坯"],
+    "neighbor_ids": ["B-01", "B-04"],
+    "preferred_steel_grades": ["Q235B", "Q345B"],
+    "description": "B区板坯库区, 3号行车覆盖"
+  },
+  {
+    "id": "B-03",
+    "name": "B区03位",
+    "area": "B区-板坯库",
+    "max_weight": 400.0,
+    "max_count": 20,
+    "crane_reachable": true,
+    "allowed_materials": ["板坯", "余材"],
+    "neighbor_ids": ["B-01", "C-01"],
+    "preferred_steel_grades": ["Q235B"],
+    "description": "B区板坯及余材混合区, 靠近连铸"
+  },
+  {
+    "id": "C-01",
+    "name": "C区01位",
+    "area": "C区-余材库",
+    "max_weight": 120.0,
+    "max_count": 30,
+    "crane_reachable": true,
+    "allowed_materials": ["余材", "钢卷"],
+    "neighbor_ids": ["B-03", "C-02"],
+    "preferred_steel_grades": [],
+    "description": "C区余材主库区, 4号行车覆盖"
+  },
+  {
+    "id": "C-02",
+    "name": "C区02位",
+    "area": "C区-余材库",
+    "max_weight": 100.0,
+    "max_count": 25,
+    "crane_reachable": true,
+    "allowed_materials": ["余材"],
+    "neighbor_ids": ["C-01", "C-03"],
+    "preferred_steel_grades": [],
+    "description": "C区余材库区, 4号行车覆盖"
+  },
+  {
+    "id": "C-03",
+    "name": "C区03位",
+    "area": "C区-余材库",
+    "max_weight": 80.0,
+    "max_count": 20,
+    "crane_reachable": true,
+    "allowed_materials": ["余材"],
+    "neighbor_ids": ["C-02"],
+    "preferred_steel_grades": [],
+    "description": "C区余材待处理区, 靠近质检"
+  }
+]

@@ -24,7 +24,8 @@ sys.path.insert(0, str(ROOT))
 
 from models import (
     RiskItem, TransferSuggestion, Bottleneck,
-    TransferReview, ReviewCategory, ReviewActionType, TransferComparison
+    TransferReview, ReviewCategory, ReviewActionType, TransferComparison,
+    ScenarioComparisonReport, ScenarioResult, TransferScenarioCoverage,
 )
 from data_loader import load_all_data, load_from_files
 from logger import StockyardLogger
@@ -35,11 +36,13 @@ from transfer_engine import TransferEngine
 from bottleneck_analyzer import BottleneckAnalyzer
 from visualization import ChartRenderer
 from review_checklist import ReviewChecklistGenerator
+from scenario_engine import ScenarioEngine
 
 
 SCENARIOS = {
     "peak_inbound": "高峰入库场景 - 多批次集中入库导致库容紧张",
     "shipping_delay": "发货延迟场景 - 多单发货延误导致库存积压",
+    "multi_scenario": "多日情景对比 - 同一库存叠加三种情景推演并综合对比",
 }
 
 
@@ -482,6 +485,173 @@ def _write_bottlenecks_text(f, bottlenecks: List[Bottleneck], unresolved: List[B
                     f.write(f"     - {m}\n")
 
 
+def run_multi_scenario_analysis(
+    run_name: str,
+    locations,
+    inventory,
+    inbound_plans,
+    shipping_plans,
+    horizon_days: int,
+    output_dir: str,
+    today: date,
+    verbose: bool = True,
+):
+    os.makedirs(output_dir, exist_ok=True)
+    log_file = os.path.join(output_dir, f"{run_name}_run.log")
+
+    with StockyardLogger(log_file=log_file, verbose=verbose) as logger:
+        logger.section(f"多日情景对比分析 — {run_name}")
+        logger.info("MAIN", f"分析起始日期: {today}, 预测天数: {horizon_days}")
+        logger.info("MAIN", f"输出目录: {output_dir}")
+        logger.info("MAIN", f"基础数据: 库位{len(locations)}个, 库存{len(inventory)}件, "
+                              f"入库计划{len(inbound_plans)}条, 发货计划{len(shipping_plans)}条")
+
+        logger.section("步骤1: 初始化情景引擎")
+        engine = ScenarioEngine(
+            locations=locations,
+            inventory=inventory,
+            inbound_plans=inbound_plans,
+            shipping_plans=shipping_plans,
+            horizon_days=horizon_days,
+            start_date=today,
+            logger=logger,
+        )
+
+        logger.section("步骤2: 依次推演三种情景")
+        report = engine.run_all_scenarios()
+
+        logger.section("步骤3: 生成多情景对比报告")
+        renderer = ChartRenderer(locations=locations, width=60)
+        comparison_report_text = renderer.render_scenario_comparison_report(report)
+
+        comparison_file = os.path.join(output_dir, f"{run_name}_scenario_comparison.txt")
+        events_file = os.path.join(output_dir, f"{run_name}_scenario_events.txt")
+
+        with open(comparison_file, "w", encoding="utf-8") as f:
+            f.write(comparison_report_text)
+
+        with open(events_file, "w", encoding="utf-8") as f:
+            f.write(_build_scenario_events_text(report))
+
+        logger.info("MAIN", f"多情景对比报告已保存: {comparison_file}")
+        logger.info("MAIN", f"情景事件日志已保存: {events_file}")
+
+        for sr in report.scenarios:
+            scenario_risks_file = os.path.join(output_dir, f"{run_name}_{sr.scenario_id}_risk_list.txt")
+            scenario_transfers_file = os.path.join(output_dir, f"{run_name}_{sr.scenario_id}_transfer_suggestions.txt")
+            scenario_bottleneck_file = os.path.join(output_dir, f"{run_name}_{sr.scenario_id}_bottleneck_analysis.txt")
+
+            with open(scenario_risks_file, "w", encoding="utf-8") as f:
+                _write_risks_text(f, sr.risks)
+            with open(scenario_transfers_file, "w", encoding="utf-8") as f:
+                _write_transfers_text(f, sr.suggestions)
+            with open(scenario_bottleneck_file, "w", encoding="utf-8") as f:
+                _write_bottlenecks_text(
+                    f,
+                    sr.bottlenecks,
+                    sr.comparison.unresolved_bottlenecks if sr.comparison else [],
+                )
+
+            logger.info("MAIN", f"情景 {sr.scenario_name}: 风险{len(sr.risks)}项, "
+                                  f"调拨{len(sr.suggestions)}条, "
+                                  f"瓶颈{len(sr.bottlenecks)}个")
+
+        print_header(f"多日情景对比报告 — {run_name}")
+        print(f"  分析日期: {today}    预测范围: {today} ~ {today + __import__('datetime').timedelta(days=horizon_days)}")
+        print(f"  库位总数: {len(locations)}    在库物料: {len(inventory)} 件")
+        print(f"  对比情景: 高峰入库 / 发货延迟 / 余材集中到期")
+
+        print_header("一、多情景风险对比总览")
+        for sr in report.scenarios:
+            summary = report.risk_summary_by_scenario.get(sr.scenario_id, {})
+            print(f"  {sr.scenario_name}: 风险{summary.get('total', 0)}项 "
+                  f"(CRITICAL:{summary.get('by_severity', {}).get('CRITICAL', 0)} "
+                  f"HIGH:{summary.get('by_severity', {}).get('HIGH', 0)} "
+                  f"MEDIUM:{summary.get('by_severity', {}).get('MEDIUM', 0)} "
+                  f"LOW:{summary.get('by_severity', {}).get('LOW', 0)})")
+
+        print_header("二、通用调拨建议（全部情景有效）")
+        if report.universal_suggestions:
+            for i, cov in enumerate(report.universal_suggestions, 1):
+                to_str = "🚚 直接发货" if cov.to_location == "SHIP" else f"→ 库位 {cov.to_location}"
+                print(f"  {i}. [{cov.priority:3d}] {cov.material_id}")
+                print(f"      从 {cov.from_location} {to_str}")
+                print(f"      原因: {cov.reason}")
+                scenario_names = [s.scenario_name for s in report.scenarios if s.scenario_id in cov.scenario_ids]
+                print(f"      ✅ 通用情景: {', '.join(scenario_names)}")
+        else:
+            print("  无通用调拨建议")
+
+        print_header("三、情景特定调拨建议")
+        has_specific = False
+        for sr in report.scenarios:
+            items = report.scenario_specific_suggestions.get(sr.scenario_id, [])
+            if not items:
+                continue
+            has_specific = True
+            print(f"  ── 仅在「{sr.scenario_name}」情景下有效 ({len(items)} 条) ──")
+            for i, cov in enumerate(items, 1):
+                to_str = "🚚 直接发货" if cov.to_location == "SHIP" else f"→ 库位 {cov.to_location}"
+                print(f"  {i}. [{cov.priority:3d}] {cov.material_id}")
+                print(f"      从 {cov.from_location} {to_str}")
+                scenario_names = [s.scenario_name for s in report.scenarios if s.scenario_id in cov.scenario_ids]
+                print(f"      🎯 适用情景: {', '.join(scenario_names)}")
+        if not has_specific:
+            print("  所有调拨建议均为通用建议")
+
+        print_header("四、综合优先级排序")
+        if report.comprehensive_priority_suggestions:
+            print(f"  {'#':>3}  {'优先级':>6}  {'物料':<20}  {'覆盖':>6}  {'类型':<6}")
+            print("  " + "─" * 60)
+            for i, cov in enumerate(report.comprehensive_priority_suggestions, 1):
+                coverage = f"{len(cov.scenario_ids)}/{len(report.scenarios)}"
+                stype = "通用" if cov.is_universal else "特定"
+                mat_short = cov.material_id[:20]
+                print(f"  {i:>3}  {cov.priority:>6}  {mat_short:<20}  {coverage:>6}  {stype:<6}")
+        else:
+            print("  无调拨建议")
+
+        print_header("五、详细对比报告")
+        print(comparison_report_text)
+
+        print_header("输出文件")
+        print(f"  多情景对比报告:  {comparison_file}")
+        print(f"  情景事件日志:    {events_file}")
+        for sr in report.scenarios:
+            print(f"  [{sr.scenario_name}]")
+            print(f"    风险清单: {os.path.join(output_dir, f'{run_name}_{sr.scenario_id}_risk_list.txt')}")
+            print(f"    调拨建议: {os.path.join(output_dir, f'{run_name}_{sr.scenario_id}_transfer_suggestions.txt')}")
+            print(f"    瓶颈分析: {os.path.join(output_dir, f'{run_name}_{sr.scenario_id}_bottleneck_analysis.txt')}")
+        print(f"  详细日志:        {log_file}")
+        print()
+
+        return {
+            "report": report,
+            "comparison_file": comparison_file,
+            "events_file": events_file,
+            "log_file": log_file,
+        }
+
+
+def _build_scenario_events_text(report: ScenarioComparisonReport) -> str:
+    lines = []
+    lines.append("多情景关键事件日志")
+    lines.append("=" * 80)
+    for sr in report.scenarios:
+        lines.append("")
+        lines.append(f"情景: {sr.scenario_name}")
+        lines.append(f"描述: {sr.description}")
+        lines.append("-" * 80)
+        if not sr.key_events:
+            lines.append("无关键事件")
+        else:
+            for evt in sr.key_events:
+                lines.append(f"  {evt}")
+    lines.append("")
+    lines.append("=" * 80)
+    return "\n".join(lines)
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="钢铁库区智能调度与库容预警系统",
@@ -494,6 +664,7 @@ def main():
 使用方式二 — 使用内置样例场景:
   python stockyard.py -s peak_inbound
   python stockyard.py -s shipping_delay -d 10
+  python stockyard.py -s multi_scenario -d 7
   python stockyard.py -s all
 
 数据文件格式: 支持 .json 和 .csv
@@ -583,15 +754,12 @@ def main():
             _print_run_summary(run_name, result)
 
     elif args.scenario:
-        scenarios_to_run = list(SCENARIOS.keys()) if args.scenario == "all" else [args.scenario]
-
-        results = {}
-        for sn in scenarios_to_run:
-            run_name = args.name or sn
-            data_dir = str(ROOT / "sample_data" / sn)
+        if args.scenario == "multi_scenario":
+            run_name = args.name or "multi_scenario"
+            data_dir = str(ROOT / "sample_data" / "multi_scenario")
             data = load_all_data(data_dir)
 
-            results[sn] = run_analysis(
+            result = run_multi_scenario_analysis(
                 run_name=run_name,
                 locations=data["locations"],
                 inventory=data["inventory"],
@@ -602,19 +770,40 @@ def main():
                 today=today,
                 verbose=verbose,
             )
+        else:
+            scenarios_to_run = list(SCENARIOS.keys()) if args.scenario == "all" else [args.scenario]
+            scenarios_to_run = [s for s in scenarios_to_run if s != "multi_scenario"]
 
-        if results:
-            print_header("全部场景运行完成")
-            for sn, res in results.items():
-                if res is None:
-                    continue
-                _print_run_summary(sn, res)
-            print()
+            results = {}
+            for sn in scenarios_to_run:
+                run_name = args.name or sn
+                data_dir = str(ROOT / "sample_data" / sn)
+                data = load_all_data(data_dir)
+
+                results[sn] = run_analysis(
+                    run_name=run_name,
+                    locations=data["locations"],
+                    inventory=data["inventory"],
+                    inbound_plans=data["inbound_plans"],
+                    shipping_plans=data["shipping_plans"],
+                    horizon_days=args.days,
+                    output_dir=args.output,
+                    today=today,
+                    verbose=verbose,
+                )
+
+            if results:
+                print_header("全部场景运行完成")
+                for sn, res in results.items():
+                    if res is None:
+                        continue
+                    _print_run_summary(sn, res)
+                print()
     else:
         parser.error(
             "请指定数据输入方式:\n"
             "  方式一: --locations, --inventory, --inbound, --shipping 分别指定文件路径\n"
-            "  方式二: -s <scenario> 使用内置样例场景 (peak_inbound / shipping_delay / all)\n"
+            "  方式二: -s <scenario> 使用内置样例场景 (peak_inbound / shipping_delay / multi_scenario / all)\n"
             "示例:\n"
             "  python stockyard.py -l loc.json -i inv.json -ib inb.json -sh shp.json\n"
             "  python stockyard.py -s peak_inbound -d 10"

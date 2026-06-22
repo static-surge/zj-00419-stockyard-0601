@@ -1,0 +1,52 @@
+[
+  {
+    "id": "IN-BASE-001",
+    "material_type": "钢卷",
+    "steel_grade": "Q235B",
+    "weight": 75.0,
+    "count": 6,
+    "planned_date": "2026-06-21",
+    "source": "热轧车间",
+    "priority": 1
+  },
+  {
+    "id": "IN-BASE-002",
+    "material_type": "板坯",
+    "steel_grade": "Q235B",
+    "weight": 150.0,
+    "count": 6,
+    "planned_date": "2026-06-22",
+    "source": "连铸车间",
+    "priority": 1
+  },
+  {
+    "id": "IN-BASE-003",
+    "material_type": "钢卷",
+    "steel_grade": "Q345B",
+    "weight": 56.0,
+    "count": 4,
+    "planned_date": "2026-06-23",
+    "source": "热轧车间",
+    "priority": 1
+  },
+  {
+    "id": "IN-BASE-004",
+    "material_type": "板坯",
+    "steel_grade": "Q345B",
+    "weight": 130.0,
+    "count": 5,
+    "planned_date": "2026-06-24",
+    "source": "连铸车间",
+    "priority": 1
+  },
+  {
+    "id": "IN-BASE-005",
+    "material_type": "余材",
+    "steel_grade": "Q235B",
+    "weight": 12.0,
+    "count": 3,
+    "planned_date": "2026-06-25",
+    "source": "剪切线",
+    "priority": 1
+  }
+]

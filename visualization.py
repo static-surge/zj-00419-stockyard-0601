@@ -1,5 +1,8 @@
 from typing import List, Dict, Tuple
-from models import Location, DaySnapshot, Bottleneck, TransferComparison, ReviewCategory
+from models import (
+    Location, DaySnapshot, Bottleneck, TransferComparison, ReviewCategory,
+    ScenarioComparisonReport, ScenarioResult, TransferScenarioCoverage,
+)
 
 
 class ChartRenderer:
@@ -274,3 +277,255 @@ class ChartRenderer:
         ))
 
         return "\n".join(parts)
+
+    def render_scenario_comparison_report(
+        self,
+        report: ScenarioComparisonReport,
+    ) -> str:
+        parts = []
+        parts.append(self._render_scenario_risk_summary(report))
+        parts.append(self._render_scenario_bottleneck_summary(report))
+        parts.append(self._render_scenario_capacity_comparison(report))
+        parts.append(self._render_universal_suggestions(report))
+        parts.append(self._render_scenario_specific_suggestions(report))
+        parts.append(self._render_comprehensive_priority(report))
+        parts.append(self._render_scenario_key_events(report))
+        return "\n".join(parts)
+
+    def _render_scenario_risk_summary(
+        self,
+        report: ScenarioComparisonReport,
+    ) -> str:
+        lines = []
+        lines.append("")
+        lines.append("╔" + "═" * 80 + "╗")
+        lines.append("║" + "  多情景风险对比总览".center(78) + "║")
+        lines.append("╠" + "═" * 80 + "╣")
+
+        header = f"║ {'情景':<16} │ {'总风险':>6} │ {'CRITICAL':>8} │ {'HIGH':>6} │ {'MEDIUM':>6} │ {'LOW':>4} │ 主要风险类型"
+        lines.append(header)
+        lines.append("║" + "─" * 18 + "┼" + "─" * 8 + "┼" + "─" * 10 + "┼" + "─" * 8 + "┼" + "─" * 8 + "┼" + "─" * 6 + "┼" + "─" * 20 + "║")
+
+        for sr in report.scenarios:
+            summary = report.risk_summary_by_scenario.get(sr.scenario_id, {})
+            total = summary.get("total", 0)
+            by_sev = summary.get("by_severity", {})
+            by_type = summary.get("by_type", {})
+            top_type = max(by_type, key=by_type.get) if by_type else "-"
+
+            risk_type_name = {
+                "OVERWEIGHT": "超重爆仓",
+                "OVERCOUNT": "数量超限",
+                "WEIGHT_WARNING": "承重预警",
+                "EXPIRED": "已过期",
+                "EXPIRY_CRITICAL": "保质期紧急",
+                "EXPIRY_WARNING": "保质期临近",
+                "INBOUND_BLOCKED": "入库受阻",
+            }.get(top_type, top_type)
+
+            lines.append(
+                f"║ {sr.scenario_name:<14} │ {total:>6} │ {by_sev.get('CRITICAL', 0):>8} │ "
+                f"{by_sev.get('HIGH', 0):>6} │ {by_sev.get('MEDIUM', 0):>6} │ "
+                f"{by_sev.get('LOW', 0):>4} │ {risk_type_name}"
+            )
+
+        lines.append("╚" + "═" * 80 + "╝")
+        lines.append("")
+        return "\n".join(lines)
+
+    def _render_scenario_bottleneck_summary(
+        self,
+        report: ScenarioComparisonReport,
+    ) -> str:
+        lines = []
+        lines.append("")
+        lines.append("╔" + "═" * 70 + "╗")
+        lines.append("║" + "  多情景瓶颈对比".center(68) + "║")
+        lines.append("╠" + "═" * 70 + "╣")
+
+        header = f"║ {'情景':<16} │ {'瓶颈总数':>8} │ {'未解决':>8} │ 评估"
+        lines.append(header)
+        lines.append("║" + "─" * 18 + "┼" + "─" * 10 + "┼" + "─" * 10 + "┼" + "─" * 30 + "║")
+
+        for sr in report.scenarios:
+            bn_summary = report.bottleneck_summary_by_scenario.get(sr.scenario_id, {})
+            total_bn = bn_summary.get("total", 0)
+            unresolved = bn_summary.get("unresolved", 0)
+            if unresolved == 0:
+                assessment = "✅ 调拨可完全缓解"
+            elif unresolved <= 2:
+                assessment = "⚠️ 少量瓶颈需额外措施"
+            else:
+                assessment = "🔴 需紧急协调处理"
+            lines.append(f"║ {sr.scenario_name:<14} │ {total_bn:>8} │ {unresolved:>8} │ {assessment}")
+
+        lines.append("╚" + "═" * 70 + "╝")
+        lines.append("")
+        return "\n".join(lines)
+
+    def _render_scenario_capacity_comparison(
+        self,
+        report: ScenarioComparisonReport,
+    ) -> str:
+        lines = []
+        lines.append("")
+        lines.append("╔" + "═" * (self.width + 30) + "╗")
+        lines.append("║" + "  各情景全区库容变化对比（首日/末日承重使用率 %）".center(self.width + 28) + "║")
+        lines.append("╠" + "═" * (self.width + 30) + "╣")
+
+        total_max_weight = sum(loc.max_weight for loc in self.locations)
+
+        header = f"║ {'情景':<16} │ {'首日':>8} │ {'末日':>8} │ {'峰值':>8} │ 变化趋势"
+        lines.append(header)
+        lines.append("║" + "─" * 18 + "┼" + "─" * 10 + "┼" + "─" * 10 + "┼" + "─" * 10 + "┼" + "─" * (self.width - 50) + "║")
+
+        for sr in report.scenarios:
+            if not sr.snapshots:
+                continue
+            first_pct = sr.snapshots[0].total_weight / total_max_weight * 100 if total_max_weight > 0 else 0
+            last_pct = sr.snapshots[-1].total_weight / total_max_weight * 100 if total_max_weight > 0 else 0
+            peak_pct = max(s.total_weight for s in sr.snapshots) / total_max_weight * 100 if total_max_weight > 0 and sr.snapshots else 0
+            delta = last_pct - first_pct
+            trend = f"{'↑' if delta > 0 else '↓'}{abs(delta):.1f}%"
+
+            bar_w = self.width - 58
+            first_bar_len = min(int(first_pct / 100 * bar_w), bar_w)
+            last_bar_len = min(int(last_pct / 100 * bar_w), bar_w)
+            trend_bar = "▒" * first_bar_len + "█" * (last_bar_len - first_bar_len) + "░" * max(0, bar_w - max(first_bar_len, last_bar_len))
+
+            lines.append(
+                f"║ {sr.scenario_name:<14} │ {first_pct:>6.1f}% │ {last_pct:>6.1f}% │ "
+                f"{peak_pct:>6.1f}% │ {trend_bar} {trend}"
+            )
+
+        lines.append("╚" + "═" * (self.width + 30) + "╝")
+        lines.append("")
+        return "\n".join(lines)
+
+    def _render_universal_suggestions(
+        self,
+        report: ScenarioComparisonReport,
+    ) -> str:
+        lines = []
+        lines.append("")
+        lines.append("╔" + "═" * 80 + "╗")
+        lines.append("║" + "  🌟 通用调拨建议（全部情景均有效）".center(78) + "║")
+        lines.append("╠" + "═" * 80 + "╣")
+
+        if not report.universal_suggestions:
+            lines.append("║  无通用调拨建议".ljust(81) + "║")
+        else:
+            for i, cov in enumerate(report.universal_suggestions, 1):
+                to_str = "🚚 直接发货" if cov.to_location == "SHIP" else f"→ 库位 {cov.to_location}"
+                lines.append(f"║  {i}. [{cov.priority:3d}] {cov.material_id}")
+                lines.append(f"║      从 {cov.from_location} {to_str}")
+                lines.append(f"║      原因: {cov.reason}")
+                scenario_names = [sr.scenario_name for sr in report.scenarios if sr.scenario_id in cov.scenario_ids]
+                lines.append(f"║      ✅ 通用情景: {', '.join(scenario_names)}")
+                if cov.expected_benefit:
+                    benefit_parts = []
+                    if "freed_weight" in cov.expected_benefit:
+                        benefit_parts.append(f"腾位{cov.expected_benefit['freed_weight']:.1f}t")
+                    if "freed_count" in cov.expected_benefit:
+                        benefit_parts.append(f"腾位{cov.expected_benefit['freed_count']}件")
+                    if benefit_parts:
+                        lines.append(f"║      预期收益: {' | '.join(benefit_parts)}")
+                if i < len(report.universal_suggestions):
+                    lines.append("║" + "─" * 80 + "║")
+
+        lines.append("╚" + "═" * 80 + "╝")
+        lines.append("")
+        return "\n".join(lines)
+
+    def _render_scenario_specific_suggestions(
+        self,
+        report: ScenarioComparisonReport,
+    ) -> str:
+        lines = []
+        lines.append("")
+        lines.append("╔" + "═" * 80 + "╗")
+        lines.append("║" + "  ⚡ 情景特定调拨建议（仅在部分情景有效）".center(78) + "║")
+        lines.append("╠" + "═" * 80 + "╣")
+
+        has_any = False
+        for sr in report.scenarios:
+            items = report.scenario_specific_suggestions.get(sr.scenario_id, [])
+            if not items:
+                continue
+            has_any = True
+            lines.append(f"║  ── 仅在「{sr.scenario_name}」情景下有效的建议 ({len(items)} 条) ──")
+            for i, cov in enumerate(items, 1):
+                to_str = "🚚 直接发货" if cov.to_location == "SHIP" else f"→ 库位 {cov.to_location}"
+                lines.append(f"║  {i}. [{cov.priority:3d}] {cov.material_id}")
+                lines.append(f"║      从 {cov.from_location} {to_str}")
+                lines.append(f"║      原因: {cov.reason}")
+                scenario_names = [s.scenario_name for s in report.scenarios if s.scenario_id in cov.scenario_ids]
+                lines.append(f"║      🎯 适用情景: {', '.join(scenario_names)}")
+                if i < len(items):
+                    lines.append("║" + "─" * 80 + "║")
+
+        if not has_any:
+            lines.append("║  无情景特定的调拨建议（所有建议均为通用建议）".ljust(81) + "║")
+
+        lines.append("╚" + "═" * 80 + "╝")
+        lines.append("")
+        return "\n".join(lines)
+
+    def _render_comprehensive_priority(
+        self,
+        report: ScenarioComparisonReport,
+    ) -> str:
+        lines = []
+        lines.append("")
+        lines.append("╔" + "═" * 80 + "╗")
+        lines.append("║" + "  🏆 综合优先级排序（跨情景加权 + 情景覆盖度加成）".center(78) + "║")
+        lines.append("╠" + "═" * 80 + "╣")
+
+        if not report.comprehensive_priority_suggestions:
+            lines.append("║  无调拨建议".ljust(81) + "║")
+        else:
+            header = f"║ {'#':>3} │ {'优先级':>6} │ {'物料':>20} │ {'路线':>24} │ {'覆盖':>6} │ 类型"
+            lines.append(header)
+            lines.append("║" + "─" * 5 + "┼" + "─" * 8 + "┼" + "─" * 22 + "┼" + "─" * 26 + "┼" + "─" * 8 + "┼" + "─" * 10 + "║")
+
+            for i, cov in enumerate(report.comprehensive_priority_suggestions, 1):
+                to_str = "发货" if cov.to_location == "SHIP" else f"→{cov.to_location}"
+                coverage = f"{len(cov.scenario_ids)}/{len(report.scenarios)}"
+                stype = "🌟通用" if cov.is_universal else "⚡特定"
+                mat_short = cov.material_id[:20]
+                route = f"{cov.from_location[:10]}{to_str[:12]}"
+                lines.append(
+                    f"║ {i:>3} │ {cov.priority:>6} │ {mat_short:>20} │ {route:>24} │ {coverage:>6} │ {stype}"
+                )
+
+        lines.append("╚" + "═" * 80 + "╝")
+        lines.append("")
+        lines.append("  说明: 优先级 = 各情景平均优先级 + 情景覆盖数×15; 🌟通用=所有情景有效, ⚡特定=部分情景有效")
+        lines.append("")
+        return "\n".join(lines)
+
+    def _render_scenario_key_events(
+        self,
+        report: ScenarioComparisonReport,
+    ) -> str:
+        lines = []
+        lines.append("")
+        lines.append("╔" + "═" * 80 + "╗")
+        lines.append("║" + "  📋 各情景关键事件日志".center(78) + "║")
+        lines.append("╠" + "═" * 80 + "╣")
+
+        for sr in report.scenarios:
+            lines.append(f"║  ── 情景: {sr.scenario_name} ──")
+            lines.append(f"║  {sr.description}")
+            lines.append("║" + "─" * 80 + "║")
+            if not sr.key_events:
+                lines.append("║  无关键事件")
+            else:
+                for evt in sr.key_events:
+                    evt_display = evt[:76] if len(evt) > 76 else evt
+                    lines.append(f"║  {evt_display}")
+            lines.append("║" + "─" * 80 + "║")
+
+        lines.append("╚" + "═" * 80 + "╝")
+        lines.append("")
+        return "\n".join(lines)

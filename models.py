@@ -165,3 +165,39 @@ class TransferComparison:
     before_bottlenecks: List[Bottleneck]
     after_bottlenecks: List[Bottleneck]
     unresolved_bottlenecks: List[Bottleneck] = field(default_factory=list)
+
+
+@dataclass
+class ScenarioResult:
+    scenario_id: str
+    scenario_name: str
+    description: str
+    risks: List[RiskItem]
+    suggestions: List[TransferSuggestion]
+    bottlenecks: List[Bottleneck]
+    snapshots: List[DaySnapshot]
+    after_snapshots: List[DaySnapshot]
+    comparison: Optional[TransferComparison] = None
+    key_events: List[str] = field(default_factory=list)
+
+
+@dataclass
+class TransferScenarioCoverage:
+    material_id: str
+    from_location: str
+    to_location: str
+    reason: str
+    priority: int
+    expected_benefit: Dict
+    scenario_ids: List[str] = field(default_factory=list)
+    is_universal: bool = False
+
+
+@dataclass
+class ScenarioComparisonReport:
+    scenarios: List[ScenarioResult]
+    universal_suggestions: List[TransferScenarioCoverage]
+    scenario_specific_suggestions: Dict[str, List[TransferScenarioCoverage]]
+    comprehensive_priority_suggestions: List[TransferScenarioCoverage]
+    risk_summary_by_scenario: Dict[str, Dict] = field(default_factory=dict)
+    bottleneck_summary_by_scenario: Dict[str, Dict] = field(default_factory=dict)

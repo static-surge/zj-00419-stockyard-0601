@@ -118,3 +118,50 @@ class Bottleneck:
     excess_count: int
     description: str
     possible_mitigations: List[str] = field(default_factory=list)
+
+
+class ReviewActionType(Enum):
+    CONFIRM = "需仓储人员确认"
+    AUTO_EXEC = "可直接执行"
+
+
+class ReviewCategory(Enum):
+    LOCATION = "库位复核"
+    MATERIAL = "物料复核"
+    ORDER = "订单复核"
+    CRANE = "行车可达性复核"
+
+
+@dataclass
+class ReviewItem:
+    category: ReviewCategory
+    action_type: ReviewActionType
+    suggestion_ref: Optional[str]
+    title: str
+    details: Dict = field(default_factory=dict)
+    notes: str = ""
+
+
+@dataclass
+class TransferReview:
+    suggestion: TransferSuggestion
+    material: Optional[Material]
+    from_loc: Optional[Location]
+    to_loc: Optional[Location]
+    review_items: List[ReviewItem] = field(default_factory=list)
+    needs_confirmation: bool = False
+    auto_executable: bool = False
+    summary: str = ""
+
+
+@dataclass
+class TransferComparison:
+    before_snapshots: List[DaySnapshot]
+    after_snapshots: List[DaySnapshot]
+    released_weight: float
+    released_count: int
+    before_risks: List[RiskItem]
+    after_risks: List[RiskItem]
+    before_bottlenecks: List[Bottleneck]
+    after_bottlenecks: List[Bottleneck]
+    unresolved_bottlenecks: List[Bottleneck] = field(default_factory=list)

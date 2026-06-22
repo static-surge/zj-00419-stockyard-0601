@@ -22,7 +22,10 @@ from typing import List
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
-from models import RiskItem, TransferSuggestion, Bottleneck
+from models import (
+    RiskItem, TransferSuggestion, Bottleneck,
+    TransferReview, ReviewCategory, ReviewActionType, TransferComparison
+)
 from data_loader import load_all_data
 from logger import StockyardLogger
 from constraints import ConstraintEngine
@@ -31,6 +34,7 @@ from shelf_life_monitor import ShelfLifeMonitor
 from transfer_engine import TransferEngine
 from bottleneck_analyzer import BottleneckAnalyzer
 from visualization import ChartRenderer
+from review_checklist import ReviewChecklistGenerator
 
 
 SCENARIOS = {
@@ -112,6 +116,102 @@ def print_bottlenecks(bottlenecks: List[Bottleneck]):
                 print(f"       • {m}")
 
 
+def print_review_checklist(reviews: List[TransferReview]):
+    if not reviews:
+        print("  ✅ 无调拨建议，无需复核")
+        return
+
+    auto_reviews = [r for r in reviews if r.auto_executable]
+    confirm_reviews = [r for r in reviews if r.needs_confirmation]
+
+    print(f"  📋 复核概览: 共 {len(reviews)} 条建议")
+    print(f"     ✅ 可直接执行: {len(auto_reviews)} 条")
+    print(f"     ⚠️  需仓储确认: {len(confirm_reviews)} 条")
+    print()
+
+    if confirm_reviews:
+        print("  ⚠️  需仓储人员确认的调拨建议:")
+        print("  " + "─" * 75)
+        for i, r in enumerate(confirm_reviews, 1):
+            s = r.suggestion
+            priority_star = "★" * min(5, max(1, s.priority // 20))
+            to_str = "🚚 直接发货" if s.to_location == "SHIP" else f"→ 库位 {s.to_location}"
+            print(f"  {i:2d}. [{priority_star:5s}] {s.material_id[:30]}")
+            print(f"      从 {s.from_location} {to_str}")
+            print(f"      状态: 🔴 {r.summary}")
+            print(f"      原因: {s.reason}")
+            print()
+            print(f"      复核项明细:")
+            confirm_items = [item for item in r.review_items if item.action_type == ReviewActionType.CONFIRM]
+            for j, item in enumerate(confirm_items, 1):
+                cat_name = {
+                    ReviewCategory.LOCATION: "📍库位",
+                    ReviewCategory.MATERIAL: "📦物料",
+                    ReviewCategory.ORDER: "📋订单",
+                    ReviewCategory.CRANE: "🏗️ 行车",
+                }.get(item.category, item.category.value)
+                print(f"        {j}. [{cat_name}] {item.title}")
+                print(f"           💡 {item.notes}")
+            auto_items = [item for item in r.review_items if item.action_type == ReviewActionType.AUTO_EXEC]
+            if auto_items:
+                print(f"      ✅ 已通过项 ({len(auto_items)}):")
+                for item in auto_items:
+                    cat_name = {
+                        ReviewCategory.LOCATION: "📍",
+                        ReviewCategory.MATERIAL: "📦",
+                        ReviewCategory.ORDER: "📋",
+                        ReviewCategory.CRANE: "🏗️",
+                    }.get(item.category, "")
+                    print(f"         {cat_name} {item.title}")
+            print()
+
+    if auto_reviews:
+        print("  ✅ 可直接执行的调拨建议:")
+        print("  " + "─" * 75)
+        for i, r in enumerate(auto_reviews, 1):
+            s = r.suggestion
+            priority_star = "★" * min(5, max(1, s.priority // 20))
+            to_str = "🚚 直接发货" if s.to_location == "SHIP" else f"→ 库位 {s.to_location}"
+            print(f"  {i:2d}. [{priority_star:5s}] {s.material_id[:30]}")
+            print(f"      从 {s.from_location} {to_str}")
+            print(f"      状态: 🟢 {r.summary}")
+            print(f"      原因: {s.reason}")
+            if s.expected_benefit:
+                benefit_parts = []
+                if "freed_weight" in s.expected_benefit:
+                    benefit_parts.append(f"腾位{s.expected_benefit['freed_weight']:.1f}t")
+                if "freed_count" in s.expected_benefit:
+                    benefit_parts.append(f"腾位{s.expected_benefit['freed_count']}件")
+                if benefit_parts:
+                    print(f"      预期收益: {' | '.join(benefit_parts)}")
+            print()
+
+    print("  📊 按复核维度统计:")
+    print("  " + "─" * 75)
+    stats = {}
+    for r in reviews:
+        for item in r.review_items:
+            cat = item.category
+            if cat not in stats:
+                stats[cat] = {"confirm": 0, "auto": 0}
+            if item.action_type == ReviewActionType.CONFIRM:
+                stats[cat]["confirm"] += 1
+            else:
+                stats[cat]["auto"] += 1
+
+    cat_labels = {
+        ReviewCategory.LOCATION: "📍 库位复核",
+        ReviewCategory.MATERIAL: "📦 物料复核",
+        ReviewCategory.ORDER: "📋 订单复核",
+        ReviewCategory.CRANE: "🏗️ 行车可达性复核",
+    }
+    for cat, counts in stats.items():
+        label = cat_labels.get(cat, cat.value)
+        total = counts["confirm"] + counts["auto"]
+        print(f"    {label}: 共{total:2d}项 | 需确认 {counts['confirm']:2d}项 | 通过 {counts['auto']:2d}项")
+    print()
+
+
 def run_scenario(scenario_name: str, data_dir: str, horizon_days: int, output_dir: str,
                  today: date, verbose: bool = True):
     os.makedirs(output_dir, exist_ok=True)
@@ -149,7 +249,7 @@ def run_scenario(scenario_name: str, data_dir: str, horizon_days: int, output_di
         )
         shelf_risks = shelf_monitor.check(horizon_days=horizon_days)
 
-        logger.section("步骤3: 库容预测模拟")
+        logger.section("步骤3: 库容预测模拟（调拨前）")
         constraint_engine = ConstraintEngine(locations=locations, logger=logger)
         predictor = CapacityPredictor(
             locations=locations,
@@ -160,10 +260,10 @@ def run_scenario(scenario_name: str, data_dir: str, horizon_days: int, output_di
             start_date=today,
             logger=logger,
         )
-        snapshots = predictor.simulate()
-        capacity_risks = predictor.get_risks()
+        before_snapshots = predictor.simulate()
+        before_capacity_risks = predictor.get_risks()
 
-        all_risks = shelf_risks + capacity_risks
+        all_risks = shelf_risks + before_capacity_risks
 
         logger.section("步骤4: 生成调拨建议")
         transfer_engine = TransferEngine(
@@ -178,24 +278,68 @@ def run_scenario(scenario_name: str, data_dir: str, horizon_days: int, output_di
         )
         suggestions = transfer_engine.generate_suggestions()
 
-        logger.section("步骤5: 瓶颈分析")
-        bottleneck_analyzer = BottleneckAnalyzer(
+        logger.section("步骤5: 调拨方案复核清单生成")
+        review_generator = ReviewChecklistGenerator(
             locations=locations,
-            snapshots=snapshots,
+            inventory=inventory,
+            shipping_plans=shipping_plans,
+            constraint_engine=constraint_engine,
+            start_date=today,
+            logger=logger,
+        )
+        reviews = review_generator.generate(suggestions)
+
+        logger.section("步骤6: 调拨后模拟与瓶颈对比")
+        after_snapshots, after_risks, released_weight, released_count = predictor.simulate_with_transfers(suggestions)
+
+        before_bottleneck_analyzer = BottleneckAnalyzer(
+            locations=locations,
+            snapshots=before_snapshots,
             risks=all_risks,
             logger=logger,
         )
-        bottlenecks = bottleneck_analyzer.analyze()
+        before_bottlenecks = before_bottleneck_analyzer.analyze()
 
-        logger.section("步骤6: 生成库容曲线")
+        after_all_risks = shelf_risks + after_risks
+        after_bottleneck_analyzer = BottleneckAnalyzer(
+            locations=locations,
+            snapshots=after_snapshots,
+            risks=after_all_risks,
+            logger=logger,
+        )
+        after_bottlenecks = after_bottleneck_analyzer.analyze()
+
+        before_bn_keys = {(b.location_id, str(b.day)) for b in before_bottlenecks}
+        after_bn_keys = {(b.location_id, str(b.day)) for b in after_bottlenecks}
+        unresolved_keys = before_bn_keys & after_bn_keys
+        unresolved_bottlenecks = [b for b in after_bottlenecks if (b.location_id, str(b.day)) in unresolved_keys]
+
+        comparison = TransferComparison(
+            before_snapshots=before_snapshots,
+            after_snapshots=after_snapshots,
+            released_weight=released_weight,
+            released_count=released_count,
+            before_risks=all_risks,
+            after_risks=after_all_risks,
+            before_bottlenecks=before_bottlenecks,
+            after_bottlenecks=after_bottlenecks,
+            unresolved_bottlenecks=unresolved_bottlenecks,
+        )
+
+        logger.section("步骤7: 生成库容曲线与对比报告")
         renderer = ChartRenderer(locations=locations, width=50)
-        detail_chart = renderer.render_daily_capacity_chart(snapshots)
-        trend_chart = renderer.render_total_curve(snapshots)
+        detail_chart = renderer.render_daily_capacity_chart(before_snapshots)
+        trend_chart = renderer.render_total_curve(before_snapshots)
+        team_report = renderer.render_team_meeting_report(comparison)
 
         chart_file = os.path.join(output_dir, f"{scenario_name}_capacity_chart.txt")
+        report_file = os.path.join(output_dir, f"{scenario_name}_team_meeting_report.txt")
         with open(chart_file, "w", encoding="utf-8") as f:
             f.write(detail_chart + "\n\n" + trend_chart)
+        with open(report_file, "w", encoding="utf-8") as f:
+            f.write(team_report)
         logger.info("MAIN", f"库容曲线图已保存: {chart_file}")
+        logger.info("MAIN", f"班组会议报告已保存: {report_file}")
 
         # ============ 打印报告 ============
         print_header(f"库区智能调度报告 — {SCENARIOS.get(scenario_name, scenario_name)}")
@@ -209,25 +353,34 @@ def run_scenario(scenario_name: str, data_dir: str, horizon_days: int, output_di
         print_header("二、调拨建议 (按优先级排序)")
         print_transfers(suggestions)
 
-        print_header("三、无法通过调拨解决的瓶颈")
-        print_bottlenecks(bottlenecks)
+        print_header("三、调拨方案复核清单")
+        print_review_checklist(reviews)
 
-        print_header("四、每天库容变化曲线")
+        print_header("四、班组会议报告（调拨前后对比 + 释放吨位 + 未解决瓶颈）")
+        print(team_report)
+
+        print_header("五、调拨前每天库容变化曲线")
         print(detail_chart)
         print(trend_chart)
 
-        print_header("运行日志")
+        print_header("运行日志与输出文件")
         print(f"  详细日志已保存至: {log_file}")
         print(f"  库容曲线图已保存至: {chart_file}")
+        print(f"  班组会议报告已保存至: {report_file}")
         print()
 
         return {
             "risks": all_risks,
             "suggestions": suggestions,
-            "bottlenecks": bottlenecks,
-            "snapshots": snapshots,
+            "reviews": reviews,
+            "bottlenecks": after_bottlenecks,
+            "unresolved_bottlenecks": unresolved_bottlenecks,
+            "snapshots": before_snapshots,
+            "after_snapshots": after_snapshots,
+            "comparison": comparison,
             "log_file": log_file,
             "chart_file": chart_file,
+            "report_file": report_file,
         }
 
 
@@ -283,9 +436,16 @@ def main():
     print_header("全部场景运行完成")
     for sn, res in results.items():
         print(f"  📦 {SCENARIOS.get(sn, sn)}")
-        print(f"     风险: {len(res['risks'])} 项 | 调拨建议: {len(res['suggestions'])} 条 | 瓶颈: {len(res['bottlenecks'])} 个")
+        review_count = len(res.get("reviews", []))
+        auto_count = sum(1 for r in res.get("reviews", []) if r.auto_executable)
+        confirm_count = sum(1 for r in res.get("reviews", []) if r.needs_confirmation)
+        unresolved = len(res.get("unresolved_bottlenecks", []))
+        print(f"     风险: {len(res['risks'])} 项 | 调拨建议: {len(res['suggestions'])} 条 | "
+              f"可直接执行: {auto_count} 条 | 需确认: {confirm_count} 条")
+        print(f"     调拨后瓶颈: {len(res['bottlenecks'])} 个 | 仍未解决: {unresolved} 个")
         print(f"     日志: {res['log_file']}")
-        print(f"     图表: {res['chart_file']}")
+        print(f"     库容曲线: {res['chart_file']}")
+        print(f"     班组会议报告: {res['report_file']}")
     print()
 
 

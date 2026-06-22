@@ -4,7 +4,7 @@ from collections import defaultdict
 
 from models import (
     Location, Material, InboundPlan, ShippingPlan,
-    DaySnapshot, RiskItem
+    DaySnapshot, RiskItem, TransferSuggestion
 )
 from logger import StockyardLogger
 
@@ -251,6 +251,63 @@ class CapacityPredictor:
 
         candidates.sort(key=lambda x: x[0])
         return candidates[0][1]
+
+    def apply_transfers_to_inventory(
+        self,
+        suggestions: List[TransferSuggestion],
+    ) -> Tuple[List[Material], List[ShippingPlan], float, int]:
+        adjusted_inventory = list(self.inventory)
+        extra_shippings: List[ShippingPlan] = []
+        released_weight = 0.0
+        released_count = 0
+
+        mat_map: Dict[str, Material] = {m.id: m for m in adjusted_inventory}
+
+        for s in suggestions:
+            if s.to_location == "SHIP":
+                mat_ids = s.material_id.split("|") if "|" in s.material_id else [s.material_id]
+                ship_mats = [mat_map[mid] for mid in mat_ids if mid in mat_map]
+                if ship_mats:
+                    order_id = s.expected_benefit.get("order_id", "") if s.expected_benefit else ""
+                    extra_shippings.append(ShippingPlan(
+                        id=f"XFER-SHIP-{s.material_id[:10]}",
+                        order_id=order_id,
+                        material_ids=[m.id for m in ship_mats],
+                        planned_date=self.start_date,
+                        destination="提前发货",
+                        priority=0,
+                        delayed=False,
+                        delay_days=0,
+                    ))
+                    released_weight += s.expected_benefit.get("freed_weight", 0.0) if s.expected_benefit else 0.0
+                    released_count += s.expected_benefit.get("freed_count", 0) if s.expected_benefit else 0
+            else:
+                mat_ids = s.material_id.split("|") if "|" in s.material_id else [s.material_id]
+                for mid in mat_ids:
+                    mat = mat_map.get(mid)
+                    if mat:
+                        mat.location_id = s.to_location
+                        released_weight += s.expected_benefit.get("freed_weight", 0.0) if s.expected_benefit else 0.0
+                        released_count += 1
+
+        return adjusted_inventory, extra_shippings, released_weight, released_count
+
+    def simulate_with_transfers(
+        self,
+        suggestions: List[TransferSuggestion],
+    ) -> Tuple[List[DaySnapshot], List[RiskItem], float, int]:
+        adjusted_inventory, extra_shippings, rel_w, rel_c = self.apply_transfers_to_inventory(suggestions)
+
+        original_inventory = self.inventory
+        self.inventory = adjusted_inventory
+
+        try:
+            snapshots = self.simulate(transfer_shippings=extra_shippings)
+            risks = list(self.risks)
+        finally:
+            self.inventory = original_inventory
+
+        return snapshots, risks, rel_w, rel_c
 
     def get_snapshots(self) -> List[DaySnapshot]:
         return self.snapshots
